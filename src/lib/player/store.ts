@@ -1,4 +1,5 @@
 import { toast } from "sonner";
+import { MediaSession } from "@capgo/capacitor-media-session";
 import { create } from "zustand";
 import { openLibrary, type LibraryDb } from "@/lib/player/db";
 import { createDemoTracks } from "@/lib/player/demo";
@@ -131,38 +132,58 @@ function scheduleSave() {
 }
 
 function publishSession(track: TrackRecord | undefined, playing: boolean) {
-  if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
   if (!track) {
-    navigator.mediaSession.metadata = null;
-    navigator.mediaSession.playbackState = "none";
+    if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
+      navigator.mediaSession.metadata = null;
+      navigator.mediaSession.playbackState = "none";
+    }
+    void MediaSession.setPlaybackState({ playbackState: "none" }).catch(() => {});
     return;
   }
   const art = coverCache.get(track.id);
-  navigator.mediaSession.metadata = new MediaMetadata({
+  if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      artwork: art ? [{ src: art, sizes: "512x512" }] : [],
+    });
+    navigator.mediaSession.playbackState = playing ? "playing" : "paused";
+  }
+  void MediaSession.setMetadata({
     title: track.title,
     artist: track.artist,
     album: track.album,
-    artwork: art ? [{ src: art, sizes: "512x512" }] : [],
-  });
-  navigator.mediaSession.playbackState = playing ? "playing" : "paused";
+    artwork: art ? [{ src: art, sizes: "512x512", type: "image/jpeg" }] : [],
+  }).then(() => MediaSession.setPlaybackState({
+    playbackState: playing ? "playing" : "paused",
+  })).catch(() => {});
 }
 
 function bindSession() {
-  if (sessionBound || typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+  if (sessionBound) return;
   sessionBound = true;
+  const state = () => usePlayer.getState();
+  void MediaSession.setActionHandler({ action: "play" }, () => void state().resume()).catch(() => {});
+  void MediaSession.setActionHandler({ action: "pause" }, () => state().pause()).catch(() => {});
+  void MediaSession.setActionHandler({ action: "previoustrack" }, () => void state().prev()).catch(() => {});
+  void MediaSession.setActionHandler({ action: "nexttrack" }, () => void state().next()).catch(() => {});
+  void MediaSession.setActionHandler({ action: "seekto" }, (details: { seekTime?: number | null }) => {
+    if (details.seekTime != null) state().commitSeek(details.seekTime);
+  }).catch(() => {});
+  void MediaSession.setActionHandler({ action: "seekbackward" }, () => state().commitSeek(state().time - 10)).catch(() => {});
+  void MediaSession.setActionHandler({ action: "seekforward" }, () => state().commitSeek(state().time + 10)).catch(() => {});
+  void MediaSession.setActionHandler({ action: "stop" }, () => state().pause()).catch(() => {});
+  if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
   const safe = (action: MediaSessionAction, fn: MediaSessionActionHandler) => {
-    try {
-      navigator.mediaSession.setActionHandler(action, fn);
-    } catch {
-      /* unsupported action */
-    }
+    try { navigator.mediaSession.setActionHandler(action, fn); } catch {}
   };
-  safe("play", () => void usePlayer.getState().resume());
-  safe("pause", () => usePlayer.getState().pause());
-  safe("previoustrack", () => void usePlayer.getState().prev());
-  safe("nexttrack", () => void usePlayer.getState().next());
+  safe("play", () => void state().resume());
+  safe("pause", () => state().pause());
+  safe("previoustrack", () => void state().prev());
+  safe("nexttrack", () => void state().next());
   safe("seekto", (details) => {
-    if (details.seekTime != null) usePlayer.getState().commitSeek(details.seekTime);
+    if (details.seekTime != null) state().commitSeek(details.seekTime);
   });
 }
 
@@ -178,6 +199,9 @@ function attachEngine(): Engine {
         if (now - lastPosWrite > 5000) {
           lastPosWrite = now;
           scheduleSave();
+          if (duration > 0) {
+            void MediaSession.setPositionState({ duration, playbackRate: 1, position: Math.min(time, duration) }).catch(() => {});
+          }
           if (duration > 0 && typeof navigator !== "undefined" && "mediaSession" in navigator) {
             try {
               navigator.mediaSession.setPositionState({
@@ -194,6 +218,7 @@ function attachEngine(): Engine {
       onEnded: () => void usePlayer.getState().handleEnded(),
       onState: (playing) => {
         usePlayer.setState({ playing });
+        void MediaSession.setPlaybackState({ playbackState: playing ? "playing" : "paused" }).catch(() => {});
         if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
           navigator.mediaSession.playbackState = playing ? "playing" : "paused";
         }
