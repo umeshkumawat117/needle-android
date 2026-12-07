@@ -2,7 +2,7 @@ name: Build Needle Android APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/android-media-controls]
   workflow_dispatch:
 
 permissions:
@@ -41,7 +41,7 @@ jobs:
         run: npm ci
 
       - name: Install Capacitor 7
-        run: npm install --no-save @capacitor/core@7 @capacitor/android@7 @capacitor/cli@7
+        run: npm install --no-save @capacitor/core@7 @capacitor/android@7 @capacitor/cli@7 @capgo/capacitor-media-session@7.3.0
 
       - name: Build standalone player
         run: npx vite build --config vite.android.config.ts
